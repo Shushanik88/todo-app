@@ -1,0 +1,163 @@
+Shushan's Pyton, [11/9/2025 7:01 PM]
+serverAvailable = available;
+        if(available){
+          statusEl.className = 'status small online';
+          statusEl.textContent = 'Server մատչելի է — ցուցադրվում են ամբողջ ToDo-ները։';
+          offlineNoteEl.style.display = 'none';
+        } else {
+          statusEl.className = 'status small offline';
+          statusEl.textContent = 'Server-ը հասանելի չէ — ցուցադրվում են տեղական վերջին 5 ToDo-ները։';
+          offlineNoteEl.style.display = 'block';
+        }
+      }
+
+      // Fetch from server
+      async function fetchFromServer(){
+        try{
+          const res = await fetch(API_BASE, {cache: 'no-store'});
+          if(!res.ok) throw new Error('Server error ' + res.status);
+          const data = await res.json();
+          if(!Array.isArray(data)) throw new Error('Invalid data from server');
+          todos = data;
+          // ensure objects meet schema
+          todos = todos.map(x => ({
+            id: Number(x.id),
+            title: String(x.title),
+            isCompleted: !!x.isCompleted
+          }));
+          saveLast5ToLocal(todos);
+          setStatus(true);
+          render();
+        } catch(err){
+          console.warn('fetchFromServer failed', err);
+          // fallback to local
+          const local = loadLast5FromLocal();
+          todos = local;
+          setStatus(false);
+          render();
+        }
+      }
+
+      // Add new todo
+      async function addTodo(title){
+        const trimmed = title.trim();
+        if(!trimmed) return;
+        // optimistically update UI with a temp item
+        if(serverAvailable){
+          try{
+            const res = await fetch(API_BASE, {
+              method: 'POST',
+              headers: {'Content-Type':'application/json'},
+              body: JSON.stringify({ title: trimmed, isCompleted: false })
+            });
+            if(!res.ok) throw new Error('Post failed ' + res.status);
+            const created = await res.json();
+            todos.push({ id: Number(created.id), title: String(created.title), isCompleted: !!created.isCompleted });
+            saveLast5ToLocal(todos);
+            render();
+            return;
+          } catch(err){
+            console.warn('POST failed, will fallback', err);
+            // mark server unavailable and fallback
+            setStatus(false);
+          }
+        }
+        // offline fallback: create local-only item with negative id (to avoid collision)
+        const localId = -Date.now();
+        const item = { id: localId, title: trimmed, isCompleted: false };
+        todos.push(item);
+        // keep last 5 in localStorage
+        saveLast5ToLocal(todos);
+        render();
+      }
+
+      // Toggle completion
+      async function toggleCompleted(id, isCompleted){
+        // find item in state and update
+        const idx = todos.findIndex(x=>x.id === id);
+        if(idx === -1) return;
+        // If server available and id is positive, try to PATCH
+        if(serverAvailable && id > 0){
+          try{
+            const res = await fetch(API_BASE + '/' + id, {
+              method: 'PATCH',
+              headers: {'Content-Type':'application/json'},
+              body: JSON.stringify({ isCompleted: !!isCompleted })
+            });
+            if(!res.ok) throw new Error('Patch failed ' + res.status);
+            const updated = await res.json();
+            todos[idx].isCompleted = !!updated.isCompleted;
+            saveLast5ToLocal(todos);
+            render();
+            return;
+          } catch(err){
+            console.warn('PATCH failed', err);
+            setStatus(false);
+          }
+        }
+        // Offline or local-only ID -> update local copy and localStorage
+        todos[idx].isCompleted = !!isCompleted;
+        saveLast5ToLocal(todos);
+        render();
+      }
+
+      // Delete todo
+      async function deleteTodo(id){
+        // optimism: remove immediately
+        const idx = todos.findIndex(x=>x.id === id);
+        if(idx === -1) return;
+        // If server available and id positive -> DELETE
+        if(serverAvailable && id > 0){
+          try{
+
+Shushan's Pyton, [11/9/2025 7:01 PM]
+const res = await fetch(API_BASE + '/' + id, { method: 'DELETE' });
+            if(!res.ok) throw new Error('Delete failed ' + res.status);
+            todos.splice(idx,1);
+            saveLast5ToLocal(todos);
+            render();
+            return;
+          } catch(err){
+            console.warn('DELETE failed', err);
+            setStatus(false);
+          }
+        }
+        // offline or local-only: just remove locally and save last5
+        todos.splice(idx,1);
+        saveLast5ToLocal(todos);
+        render();
+      }
+
+      // Events
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const val = newInput.value;
+        if(!val.trim()) return;
+        newInput.value = '';
+        await addTodo(val);
+      });
+
+      retryBtn.addEventListener('click', () => {
+        // try to fetch from server again
+        fetchFromServer();
+      });
+
+      // Listen to online/offline browser events to optionally re-check server
+      window.addEventListener('online', () => {
+        // try fetch when browser regains network
+        fetchFromServer();
+      });
+      window.addEventListener('offline', () => {
+        setStatus(false);
+        const local = loadLast5FromLocal();
+        todos = local;
+        render();
+      });
+
+      // Initial load
+      fetchFromServer();
+
+    })();
+  </script>
+</body>
+</html>
